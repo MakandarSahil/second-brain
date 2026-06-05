@@ -7,8 +7,10 @@ const api = axios.create({
 
 api.interceptors.request.use(async (config) => {
   const { data: { session } } = await supabase.auth.getSession();
-  if (session?.access_token) {
-    config.headers.Authorization = `Bearer ${session.access_token}`;
+  const { data: { session: refreshedSession } } = await supabase.auth.refreshSession();
+  const activeSession = refreshedSession || session;
+  if (activeSession?.access_token) {
+    config.headers.Authorization = `Bearer ${activeSession.access_token}`;
   }
   return config;
 });

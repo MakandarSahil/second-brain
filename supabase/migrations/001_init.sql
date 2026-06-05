@@ -49,13 +49,18 @@ CREATE INDEX items_fts_idx ON public.items
   USING gin(
     to_tsvector('english',
       COALESCE(title, '') || ' ' ||
+      COALESCE(file_name, '') || ' ' ||
       COALESCE(description, '') || ' ' ||
       COALESCE(array_to_string(tags, ' '), '') || ' ' ||
+      COALESCE(raw_content, '') || ' ' ||
+      COALESCE(extracted_text, '') || ' ' ||
+      COALESCE(metadata::text, '') || ' ' ||
       COALESCE(extracted_text, '')
     )
   );
 
 CREATE INDEX items_title_trgm_idx ON public.items USING gin(title gin_trgm_ops);
+CREATE INDEX items_file_name_trgm_idx ON public.items USING gin(file_name gin_trgm_ops);
 
 CREATE INDEX items_embedding_idx ON public.items
   USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);

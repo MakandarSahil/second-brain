@@ -1,12 +1,13 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Item } from '@/types';
-import { X, Trash2, ExternalLink, Copy, Edit3, Check } from 'lucide-react';
+import { X, Trash2, ExternalLink, Copy, Edit3, Check, Download } from 'lucide-react';
 import { formatDistanceToNow, format } from 'date-fns';
 import api from '@/lib/api';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Toast';
+import { supabase } from '@/lib/supabase';
 
 interface Props {
   item: Item;
@@ -21,8 +22,28 @@ export default function ItemModal({ item: initialItem, onClose, onDelete, onUpda
   const [tagInput, setTagInput] = useState('');
   const [tags, setTags] = useState(item.tags);
   const [deleting, setDeleting] = useState(false);
+  const [secureFileUrl, setSecureFileUrl] = useState<string | null>(null);
   const { toast } = useToast();
   const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+
+  useEffect(() => {
+    if (!item.file_url) return;
+
+    let cancelled = false;
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (cancelled) return;
+      const token = session?.access_token;
+      const baseUrl = `${apiBase}/api/files/${item.id}`;
+      setSecureFileUrl(token ? `${baseUrl}?access_token=${encodeURIComponent(token)}` : baseUrl);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBase, item.file_url, item.id]);
+
+  const inlineFileUrl = secureFileUrl;
+  const downloadFileUrl = secureFileUrl ? `${secureFileUrl}&download=1` : null;
 
   const copyToClipboard = () => {
     navigator.clipboard.writeText(item.raw_content || item.title);
@@ -81,10 +102,10 @@ export default function ItemModal({ item: initialItem, onClose, onDelete, onUpda
             </button>
           </div>
 
-          {item.type === 'image' && item.file_url && (
-            <img src={`${apiBase}${item.file_url}`} alt={item.title}
+          {item.type === 'image' && inlineFileUrl && (
+            <img src={inlineFileUrl} alt={item.title}
               className="w-full rounded-xl mb-4 max-h-[320px] object-contain bg-vault-surface-2 cursor-pointer"
-              onClick={() => window.open(`${apiBase}${item.file_url}`, '_blank')} />
+              onClick={() => window.open(inlineFileUrl, '_blank')} />
           )}
 
           <h2 className="font-display font-bold text-xl text-vault-text mb-2">{item.title}</h2>
@@ -133,6 +154,24 @@ export default function ItemModal({ item: initialItem, onClose, onDelete, onUpda
               <a href={item.raw_content} target="_blank" rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 bg-vault-accent text-black text-sm font-semibold px-4 py-2 rounded-lg hover:bg-vault-accent-hover transition-colors">
                 <ExternalLink size={14} /> Open
+              </a>
+            )}
+            {item.file_url && item.type !== 'image' && inlineFileUrl && (
+              <a
+                href={inlineFileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 bg-vault-accent text-black text-sm font-semibold px-4 py-2 rounded-lg hover:bg-vault-accent-hover transition-colors"
+              >
+                <ExternalLink size={14} /> Open file
+              </a>
+            )}
+            {item.file_url && downloadFileUrl && (
+              <a
+                href={downloadFileUrl}
+                className="inline-flex items-center gap-1.5 bg-vault-surface-2 border border-vault-border text-vault-text text-sm font-medium px-4 py-2 rounded-lg hover:bg-vault-surface-3 transition-colors"
+              >
+                <Download size={14} /> Download
               </a>
             )}
             <Button variant="secondary" onClick={copyToClipboard}>

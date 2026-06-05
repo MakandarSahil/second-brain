@@ -42,7 +42,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
 
   const { rows } = await pool.query(
     `SELECT id, user_id, type, category, subcategory, title, description, tags, 
-            raw_content, file_url, metadata, created_at, updated_at
+            raw_content, file_url, file_name, mime_type, metadata, created_at, updated_at
      FROM items ${whereClause} ${orderBy} LIMIT $${++paramIndex} OFFSET $${++paramIndex}`,
     params
   );
@@ -58,7 +58,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
 router.get('/:id', async (req: AuthRequest, res: Response) => {
   const { rows } = await pool.query(
     `SELECT id, user_id, type, category, subcategory, title, description, tags, 
-            raw_content, file_url, metadata, created_at, updated_at
+            raw_content, file_url, file_name, mime_type, metadata, created_at, updated_at
      FROM items WHERE id = $1 AND user_id = $2`,
     [req.params.id, req.userId]
   );
@@ -74,7 +74,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response) => {
 
   const { rows } = await pool.query(
     `UPDATE items SET tags = $1 WHERE id = $2 AND user_id = $3
-     RETURNING id, user_id, type, category, subcategory, title, description, tags, raw_content, file_url, metadata, created_at, updated_at`,
+     RETURNING id, user_id, type, category, subcategory, title, description, tags, raw_content, file_url, file_name, mime_type, metadata, created_at, updated_at`,
     [tags, req.params.id, req.userId]
   );
   if (!rows[0]) return res.status(404).json({ error: 'Item not found' });

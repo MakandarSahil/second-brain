@@ -4,7 +4,7 @@ import { uploadMiddleware } from '../middleware/upload';
 import { detectTypeFromText, detectTypeFromMimetype, detectTypeFromFilename } from '../services/detector';
 import { analyzeContent } from '../services/ai';
 import { generateEmbedding, buildEmbeddingText } from '../services/embeddings';
-import { extractURLMetadata, extractPDFText, extractYouTubeId } from '../services/extractor';
+import { extractURLMetadata, extractPDFText, extractTextFromFile, extractYouTubeId, extractYouTubeMetadata } from '../services/extractor';
 import pool from '../db/client';
 import path from 'path';
 import fs from 'fs';
@@ -29,6 +29,7 @@ router.post('/', uploadMiddleware.single('file'), async (req: AuthRequest, res: 
   let fileSize: number | null = null;
   let mimeType: string | null = null;
   let metadata: Record<string, any> = {};
+  let analysisRawContent = '';
 
   if (file) {
     type = detectTypeFromMimetype(file.mimetype);
@@ -39,6 +40,7 @@ router.post('/', uploadMiddleware.single('file'), async (req: AuthRequest, res: 
     fileSize = file.size;
     mimeType = file.mimetype;
     rawContent = file.originalname;
+    analysisRawContent = file.originalname;
 
     const userDir = path.join(process.env.UPLOAD_DIR || './uploads', userId);
     if (!fs.existsSync(userDir)) fs.mkdirSync(userDir, { recursive: true });
@@ -55,13 +57,23 @@ router.post('/', uploadMiddleware.single('file'), async (req: AuthRequest, res: 
       extractedText = pdfData.text;
       metadata.pageCount = pdfData.pageCount;
       if (pdfData.author) metadata.author = pdfData.author;
+    } else {
+      const extractedFile = extractTextFromFile(newPath, file.mimetype, file.originalname);
+      extractedText = extractedFile.text;
+      metadata = { ...metadata, ...extractedFile.metadata };
+    }
+
+    if (extractedText) {
+      analysisRawContent = extractedText;
     }
   } else {
     rawContent = text.trim();
+    analysisRawContent = rawContent;
     type = detectTypeFromText(rawContent);
+    const originalUrl = rawContent;
 
-    if (type === 'link') {
-      const urlMeta = await extractURLMetadata(rawContent);
+    if (type === 'link' || type === 'video') {
+      const urlMeta = await extractURLMetadata(originalUrl);
       metadata = {
         domain: urlMeta.domain,
         favicon: urlMeta.favicon,
@@ -69,19 +81,47 @@ router.post('/', uploadMiddleware.single('file'), async (req: AuthRequest, res: 
         og_description: urlMeta.description,
         og_image: urlMeta.ogImage
       };
-      if (urlMeta.title) rawContent = urlMeta.title;
 
-      const ytId = extractYouTubeId(rawContent);
+      const ytId = extractYouTubeId(originalUrl);
       if (ytId) {
         metadata.youtube_id = ytId;
         metadata.thumbnail = `https://img.youtube.com/vi/${ytId}/mqdefault.jpg`;
+
+        const ytMeta = await extractYouTubeMetadata(originalUrl);
+        if (ytMeta.title) metadata.youtube_title = ytMeta.title;
+        if (ytMeta.description) metadata.youtube_description = ytMeta.description;
+        if (ytMeta.thumbnailUrl) metadata.thumbnail = ytMeta.thumbnailUrl;
       }
+
+      analysisRawContent = [
+        `URL: ${originalUrl}`,
+        urlMeta.title ? `Page title: ${urlMeta.title}` : '',
+        urlMeta.description ? `Page description: ${urlMeta.description}` : '',
+        metadata.youtube_title ? `Video title: ${metadata.youtube_title}` : '',
+        metadata.youtube_description ? `Video description: ${metadata.youtube_description}` : ''
+      ].filter(Boolean).join('\n');
     }
   }
 
-  const aiResult = await analyzeContent(type as any, rawContent, filePath || undefined);
+  const aiResult = await analyzeContent({
+    type: type as any,
+    rawContent: analysisRawContent || rawContent,
+    extractedText,
+    filePath: filePath || undefined,
+    fileName,
+    mimeType,
+    metadata
+  });
 
-  const embeddingText = buildEmbeddingText(aiResult.title, aiResult.description, aiResult.tags, aiResult.subcategory, aiResult.category, extractedText);
+  const embeddingText = buildEmbeddingText(
+    aiResult.title,
+    aiResult.description,
+    aiResult.tags,
+    aiResult.subcategory,
+    aiResult.category,
+    extractedText,
+    rawContent
+  );
   const embedding = await generateEmbedding(embeddingText);
 
   const { rows } = await pool.query(

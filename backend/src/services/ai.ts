@@ -6,6 +6,14 @@ const groq = new Groq({ apiKey: process.env.GROQ_API_KEY! });
 
 const TEXT_MODEL = 'llama-3.3-70b-versatile';
 const VISION_MODEL = 'llama-3.2-90b-vision-preview';
+const CATEGORY_BY_TYPE: Record<ItemType, string> = {
+  link: 'Links',
+  image: 'Images',
+  video: 'Videos',
+  pdf: 'PDFs',
+  note: 'Notes',
+  audio: 'Audio'
+};
 
 const SYSTEM_PROMPT = `You are BrainBox's intelligent content organizer. Analyze the provided content and return ONLY a valid JSON object — no explanation, no markdown, no code fences, just raw JSON.
 
@@ -37,24 +45,34 @@ OUTPUT FORMAT (strict):
   "tags": ["tag1", "tag2", "tag3", ...]
 }`;
 
-export async function analyzeContent(
-  type: ItemType,
-  rawContent: string,
-  filePath?: string
-): Promise<AIAnalysisResult> {
-  if (type === 'image' && filePath && fs.existsSync(filePath)) {
-    return analyzeImageContent(filePath);
-  }
-  return analyzeTextContent(type, rawContent);
+interface AnalyzeContentInput {
+  type: ItemType;
+  rawContent: string;
+  extractedText?: string;
+  filePath?: string;
+  fileName?: string | null;
+  mimeType?: string | null;
+  metadata?: Record<string, any>;
 }
 
-async function analyzeTextContent(type: ItemType, rawContent: string): Promise<AIAnalysisResult> {
+export async function analyzeContent(
+  input: AnalyzeContentInput
+): Promise<AIAnalysisResult> {
+  if (input.type === 'image' && input.filePath && fs.existsSync(input.filePath)) {
+    return analyzeImageContent(input.filePath, input);
+  }
+  return analyzeTextContent(input);
+}
+
+async function analyzeTextContent(input: AnalyzeContentInput): Promise<AIAnalysisResult> {
+  const prompt = buildAnalysisPrompt(input);
+
   try {
     const response = await groq.chat.completions.create({
       model: TEXT_MODEL,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: `Content type: ${type}\n\nContent:\n${rawContent.substring(0, 4000)}` }
+        { role: 'user', content: prompt }
       ],
       temperature: 0.3,
       max_tokens: 600,
@@ -62,14 +80,14 @@ async function analyzeTextContent(type: ItemType, rawContent: string): Promise<A
     });
 
     const text = response.choices[0]?.message?.content || '';
-    return JSON.parse(text) as AIAnalysisResult;
+    return normalizeAIResult(JSON.parse(text), input);
   } catch (err) {
     console.error('Groq text analysis failed:', err);
-    return getFallbackResult(type, rawContent);
+    return getFallbackResult(input);
   }
 }
 
-async function analyzeImageContent(filePath: string): Promise<AIAnalysisResult> {
+async function analyzeImageContent(filePath: string, input: AnalyzeContentInput): Promise<AIAnalysisResult> {
   try {
     const imageBuffer = fs.readFileSync(filePath);
     const base64 = imageBuffer.toString('base64');
@@ -86,7 +104,7 @@ async function analyzeImageContent(filePath: string): Promise<AIAnalysisResult> 
         {
           role: 'user',
           content: [
-            { type: 'text', text: 'Content type: image\n\nAnalyze this image and return the JSON.' },
+            { type: 'text', text: buildImagePrompt(input) },
             { type: 'image_url', image_url: { url: `data:${mediaType};base64,${base64}` } }
           ]
         }
@@ -97,23 +115,148 @@ async function analyzeImageContent(filePath: string): Promise<AIAnalysisResult> 
     });
 
     const text = response.choices[0]?.message?.content || '{}';
-    return JSON.parse(text.replace(/```json|```/g, '').trim()) as AIAnalysisResult;
+    return normalizeAIResult(JSON.parse(text.replace(/```json|```/g, '').trim()), input);
   } catch (err) {
     console.error('Groq vision analysis failed:', err);
-    return getFallbackResult('image', filePath);
+    return getFallbackResult(input);
   }
 }
 
-function getFallbackResult(type: ItemType, rawContent: string): AIAnalysisResult {
-  const map: Record<ItemType, string> = {
-    link: 'Links', image: 'Images', video: 'Videos',
-    pdf: 'PDFs', note: 'Notes', audio: 'Audio'
-  };
+function buildAnalysisPrompt(input: AnalyzeContentInput): string {
+  const sections = [
+    `Detected type: ${input.type}`,
+    `Expected category: ${CATEGORY_BY_TYPE[input.type]}`,
+    input.fileName ? `Filename: ${input.fileName}` : '',
+    input.mimeType ? `MIME type: ${input.mimeType}` : '',
+    input.rawContent ? `Original input:\n${input.rawContent.substring(0, 3000)}` : '',
+    input.metadata && Object.keys(input.metadata).length
+      ? `Known metadata:\n${JSON.stringify(input.metadata, null, 2).substring(0, 3000)}`
+      : '',
+    input.extractedText
+      ? `Extracted text/content snippet:\n${input.extractedText.substring(0, 9000)}`
+      : '',
+    'Use the extracted text and metadata as the primary source of truth. Do not invent specifics that are not present.'
+  ].filter(Boolean);
+
+  return sections.join('\n\n');
+}
+
+function buildImagePrompt(input: AnalyzeContentInput): string {
+  const sections = [
+    'Detected type: image',
+    'Expected category: Images',
+    input.fileName ? `Filename: ${input.fileName}` : '',
+    input.mimeType ? `MIME type: ${input.mimeType}` : '',
+    input.metadata && Object.keys(input.metadata).length
+      ? `Known metadata:\n${JSON.stringify(input.metadata, null, 2).substring(0, 1500)}`
+      : '',
+    'Analyze this image and return the JSON. Use the visible content as the primary source of truth.'
+  ].filter(Boolean);
+
+  return sections.join('\n\n');
+}
+
+function normalizeAIResult(result: any, input: AnalyzeContentInput): AIAnalysisResult {
+  const fallback = getFallbackResult(input);
+  const category = typeof result?.category === 'string' ? result.category.trim() : '';
+  const subcategory = typeof result?.subcategory === 'string' ? result.subcategory.trim() : '';
+  const title = typeof result?.title === 'string' ? result.title.trim() : '';
+  const description = typeof result?.description === 'string' ? result.description.trim() : '';
+  const tags = Array.isArray(result?.tags)
+    ? result.tags
+        .map((tag: unknown) => String(tag).trim().toLowerCase())
+        .filter(Boolean)
+        .slice(0, 10)
+    : [];
+
   return {
-    category: map[type] || 'Notes',
-    subcategory: 'General',
-    title: rawContent.substring(0, 60) || 'Untitled',
-    description: '',
-    tags: [type]
+    category: category || fallback.category,
+    subcategory: subcategory || fallback.subcategory,
+    title: clampTitle(title || fallback.title),
+    description: description || fallback.description,
+    tags: dedupeTags(tags.length ? tags : fallback.tags)
   };
+}
+
+function getFallbackResult(input: AnalyzeContentInput): AIAnalysisResult {
+  const bestSource = input.extractedText?.trim() || input.rawContent?.trim() || input.fileName || 'Untitled';
+  const title = deriveTitle(bestSource, input);
+  const tags = deriveTags(input, bestSource);
+
+  return {
+    category: CATEGORY_BY_TYPE[input.type] || 'Notes',
+    subcategory: deriveSubcategory(input),
+    title,
+    description: deriveDescription(input, bestSource),
+    tags
+  };
+}
+
+function deriveTitle(source: string, input: AnalyzeContentInput): string {
+  if (input.fileName) {
+    const fileBase = input.fileName.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
+    if (fileBase) return clampTitle(fileBase);
+  }
+
+  if (input.type === 'link' || input.type === 'video') {
+    try {
+      const url = new URL(input.rawContent);
+      return clampTitle(url.hostname.replace(/^www\./, ''));
+    } catch {}
+  }
+
+  return clampTitle(source.split('\n')[0].trim() || 'Untitled');
+}
+
+function deriveDescription(input: AnalyzeContentInput, source: string): string {
+  if (input.type === 'pdf' && input.extractedText) {
+    return `PDF document analyzed from extracted text${input.fileName ? ` in ${input.fileName}` : ''}.`;
+  }
+  if ((input.type === 'link' || input.type === 'video') && input.rawContent) {
+    return `Saved ${input.type} for future reference.`;
+  }
+  return source.substring(0, 180);
+}
+
+function deriveSubcategory(input: AnalyzeContentInput): string {
+  switch (input.type) {
+    case 'pdf':
+      return 'Document';
+    case 'link':
+      return 'Web Link';
+    case 'video':
+      return 'Video Reference';
+    case 'audio':
+      return 'Audio Clip';
+    case 'image':
+      return 'Image';
+    default:
+      return 'General';
+  }
+}
+
+function deriveTags(input: AnalyzeContentInput, source: string): string[] {
+  const tags = new Set<string>([input.type]);
+  if (input.fileName) {
+    const ext = input.fileName.split('.').pop()?.toLowerCase();
+    if (ext) tags.add(ext);
+  }
+  if (input.metadata?.domain) {
+    tags.add(String(input.metadata.domain).replace(/^www\./, '').toLowerCase());
+  }
+  source
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(token => token.length >= 4)
+    .slice(0, 5)
+    .forEach(token => tags.add(token));
+  return dedupeTags(Array.from(tags)).slice(0, 10);
+}
+
+function dedupeTags(tags: string[]): string[] {
+  return Array.from(new Set(tags.map(tag => tag.trim().toLowerCase()).filter(Boolean)));
+}
+
+function clampTitle(title: string): string {
+  return title.replace(/\s+/g, ' ').trim().substring(0, 70) || 'Untitled';
 }

@@ -10,6 +10,7 @@ import ItemGrid from '@/components/items/ItemGrid';
 import ItemModal from '@/components/items/ItemModal';
 import EmptyState from '@/components/ui/EmptyState';
 import { ToastProvider } from '@/components/ui/Toast';
+import { useToast } from '@/components/ui/Toast';
 
 const ALL_CATEGORIES = ['All', 'Links', 'Images', 'Videos', 'PDFs', 'Notes', 'Audio'];
 
@@ -22,6 +23,7 @@ function DashboardContent() {
   const [selectedItem, setSelectedItem] = useState<Item | null>(null);
   const [loading, setLoading] = useState(true);
   const [sort, setSort] = useState('newest');
+  const { toast } = useToast();
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -74,10 +76,22 @@ function DashboardContent() {
     setItems(prev => prev.map(i => i.id === updated.id ? updated : i));
   };
 
-  const handleDelete = async (id: string) => {
-    setItems(prev => prev.filter(i => i.id !== id));
-    setSelectedItem(null);
-    fetchCategories();
+  const handleDelete = async (item: Item) => {
+    try {
+      await api.delete(`/api/items/${item.id}`);
+      setItems(prev => prev.filter(i => i.id !== item.id));
+      setSelectedItem(prev => (prev?.id === item.id ? null : prev));
+      fetchCategories();
+      toast('success', 'Item deleted');
+    } catch {
+      toast('error', 'Failed to delete item');
+    }
+  };
+
+  const handleModalDelete = async (id: string) => {
+    const item = items.find(i => i.id === id) || selectedItem;
+    if (!item) return;
+    await handleDelete(item);
   };
 
   return (
@@ -140,7 +154,7 @@ function DashboardContent() {
                 />
               )
             ) : (
-              <ItemGrid items={items} loading={loading} onItemClick={setSelectedItem} />
+              <ItemGrid items={items} loading={loading} onItemClick={setSelectedItem} onItemDelete={handleDelete} />
             )}
           </div>
         </main>
@@ -150,7 +164,7 @@ function DashboardContent() {
         <ItemModal
           item={selectedItem}
           onClose={() => setSelectedItem(null)}
-          onDelete={handleDelete}
+          onDelete={handleModalDelete}
           onUpdate={handleItemUpdate}
         />
       )}

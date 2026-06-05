@@ -13,6 +13,7 @@ export default function SearchBar() {
   const [showPreview, setShowPreview] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listboxId = 'search-preview-listbox';
   const debounceRef = useRef<ReturnType<typeof setTimeout>>();
 
   useEffect(() => {
@@ -70,7 +71,9 @@ export default function SearchBar() {
     } else if (e.key === 'Enter' && selectedIdx >= 0) {
       e.preventDefault();
       setShowPreview(false);
-      router.push(`/search?q=${encodeURIComponent(preview[selectedIdx].title)}`);
+      router.push(`/search?q=${encodeURIComponent(query.trim())}`);
+    } else if (e.key === 'Escape') {
+      setShowPreview(false);
     }
   };
 
@@ -84,16 +87,24 @@ export default function SearchBar() {
         onFocus={() => preview.length > 0 && setShowPreview(true)}
         onKeyDown={handleKeyDown}
         placeholder="Search your vault..."
+        role="combobox"
+        aria-expanded={showPreview}
+        aria-controls={showPreview ? listboxId : undefined}
+        aria-autocomplete="list"
+        aria-activedescendant={selectedIdx >= 0 ? `search-preview-option-${selectedIdx}` : undefined}
         className="w-full bg-vault-surface border border-vault-border rounded-lg pl-9 pr-4 py-2 text-vault-text placeholder-vault-text-3 outline-none focus:border-vault-accent focus:shadow-[0_0_0_3px_rgba(240,165,0,0.15)] transition-all text-sm"
       />
       {showPreview && (
-        <div className="absolute top-full mt-1 left-0 right-0 bg-vault-surface border border-vault-border rounded-xl shadow-lg overflow-hidden z-50">
+        <div id={listboxId} role="listbox" className="absolute top-full mt-1 left-0 right-0 bg-vault-surface border border-vault-border rounded-xl shadow-lg overflow-hidden z-50">
           {preview.map((item, i) => (
             <button
               key={item.id}
+              id={`search-preview-option-${i}`}
+              role="option"
+              aria-selected={i === selectedIdx}
               type="button"
               className={`w-full flex items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors ${i === selectedIdx ? 'bg-vault-surface-2 text-vault-text' : 'text-vault-text-2 hover:bg-vault-surface-2 hover:text-vault-text'}`}
-              onMouseDown={() => { setShowPreview(false); router.push(`/search?q=${encodeURIComponent(item.title)}`); }}
+              onMouseDown={() => { setShowPreview(false); router.push(`/search?q=${encodeURIComponent(query.trim() || item.title)}`); }}
             >
               <span className="truncate flex-1">{item.title}</span>
               <span className="text-xs text-vault-text-3 shrink-0">{item.category}</span>

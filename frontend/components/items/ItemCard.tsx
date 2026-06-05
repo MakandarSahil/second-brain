@@ -1,12 +1,15 @@
 'use client';
 import { Item } from '@/types';
 import { formatDistanceToNow } from 'date-fns';
-import { Link2, Image, Play, FileText, StickyNote, Music2 } from 'lucide-react';
+import { Link2, Image, Play, FileText, StickyNote, Music2, Trash2 } from 'lucide-react';
 import Badge from '@/components/ui/Badge';
+import { useEffect, useState } from 'react';
+import { supabase } from '@/lib/supabase';
 
 interface Props {
   item: Item;
   onClick: (item: Item) => void;
+  onDelete?: (item: Item) => void;
 }
 
 const CATEGORY_ICONS: Record<string, any> = {
@@ -19,20 +22,66 @@ const CATEGORY_COLORS: Record<string, string> = {
   PDFs: '#F87171', Notes: '#FBBF24', Audio: '#F472B6',
 };
 
-export default function ItemCard({ item, onClick }: Props) {
+export default function ItemCard({ item, onClick, onDelete }: Props) {
   const Icon = CATEGORY_ICONS[item.category] || FileText;
   const catColor = CATEGORY_COLORS[item.category] || '#6B6862';
   const isImage = item.type === 'image' && item.file_url;
   const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+  const [fileSrc, setFileSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!item.file_url) return;
+
+    let cancelled = false;
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (cancelled) return;
+      const token = session?.access_token;
+      const baseUrl = `${apiBase}/api/files/${item.id}`;
+      setFileSrc(token ? `${baseUrl}?access_token=${encodeURIComponent(token)}` : baseUrl);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBase, item.file_url, item.id]);
+
+  const handleOpen = () => onClick(item);
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      handleOpen();
+    }
+  };
+
+  const handleDeleteClick = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    onDelete?.(item);
+  };
 
   return (
     <div
-      onClick={() => onClick(item)}
-      className="group bg-vault-surface border border-vault-border rounded-xl overflow-hidden cursor-pointer hover:-translate-y-0.5 hover:shadow-[0_4px_16px_rgba(0,0,0,0.5),0_0_0_1px_rgba(240,165,0,0.15)] transition-all duration-200"
+      role="button"
+      tabIndex={0}
+      onClick={handleOpen}
+      onKeyDown={handleKeyDown}
+      className="group relative w-full text-left bg-vault-surface border border-vault-border rounded-xl overflow-hidden cursor-pointer hover:-translate-y-0.5 hover:shadow-[0_4px_16px_rgba(0,0,0,0.5),0_0_0_1px_rgba(240,165,0,0.15)] focus:outline-none focus:ring-2 focus:ring-vault-accent/60 transition-all duration-200"
+      aria-label={`Open ${item.title}`}
     >
-      {isImage ? (
+      {onDelete && (
+        <button
+          type="button"
+          onClick={handleDeleteClick}
+          className="absolute top-3 right-3 z-10 inline-flex items-center justify-center w-8 h-8 rounded-full bg-black/55 border border-white/10 text-white/80 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-red-500/90 hover:text-white transition-all"
+          aria-label={`Delete ${item.title}`}
+          title="Delete item"
+        >
+          <Trash2 size={14} />
+        </button>
+      )}
+      {isImage && fileSrc ? (
         <div className="h-40 overflow-hidden bg-vault-surface-2">
-          <img src={`${apiBase}${item.file_url}`} alt={item.title}
+          <img src={fileSrc} alt={item.title}
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
         </div>
       ) : (

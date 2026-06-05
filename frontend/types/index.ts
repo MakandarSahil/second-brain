@@ -11,6 +11,8 @@ export interface Item {
   tags: string[];
   raw_content: string | null;
   file_url: string | null;
+  file_name?: string | null;
+  mime_type?: string | null;
   metadata: Record<string, any>;
   created_at: string;
   updated_at: string;

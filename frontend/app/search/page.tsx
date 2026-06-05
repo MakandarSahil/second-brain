@@ -8,7 +8,7 @@ import ItemGrid from '@/components/items/ItemGrid';
 import ItemModal from '@/components/items/ItemModal';
 import EmptyState from '@/components/ui/EmptyState';
 import Button from '@/components/ui/Button';
-import { ToastProvider } from '@/components/ui/Toast';
+import { ToastProvider, useToast } from '@/components/ui/Toast';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 
@@ -22,6 +22,7 @@ function SearchResults() {
   const [selectedItem, setSelectedItem] = useState<Item | null>(null);
   const [filter, setFilter] = useState<'all' | 'keyword' | 'semantic'>('all');
   const router = useRouter();
+  const { toast } = useToast();
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -54,10 +55,21 @@ function SearchResults() {
     return true;
   });
 
-  const handleDelete = async (id: string) => {
-    await api.delete(`/api/items/${id}`);
-    setItems(prev => prev.filter(i => i.id !== id));
-    setSelectedItem(null);
+  const handleDelete = async (item: Item) => {
+    try {
+      await api.delete(`/api/items/${item.id}`);
+      setItems(prev => prev.filter(i => i.id !== item.id));
+      setSelectedItem(prev => (prev?.id === item.id ? null : prev));
+      toast('success', 'Item deleted');
+    } catch {
+      toast('error', 'Failed to delete item');
+    }
+  };
+
+  const handleModalDelete = async (id: string) => {
+    const item = items.find(i => i.id === id) || selectedItem;
+    if (!item) return;
+    await handleDelete(item);
   };
 
   return (
@@ -103,12 +115,12 @@ function SearchResults() {
             action={query ? { label: 'Clear search', onClick: () => router.push('/dashboard') } : undefined}
           />
         ) : (
-          <ItemGrid items={filteredItems} loading={loading} onItemClick={setSelectedItem} />
+          <ItemGrid items={filteredItems} loading={loading} onItemClick={setSelectedItem} onItemDelete={handleDelete} />
         )}
       </div>
 
       {selectedItem && (
-        <ItemModal item={selectedItem} onClose={() => setSelectedItem(null)} onDelete={handleDelete} />
+        <ItemModal item={selectedItem} onClose={() => setSelectedItem(null)} onDelete={handleModalDelete} />
       )}
     </div>
   );

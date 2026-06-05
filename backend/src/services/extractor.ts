@@ -1,5 +1,6 @@
 import axios from 'axios';
 import fs from 'fs';
+import path from 'path';
 
 export async function extractURLMetadata(url: string): Promise<{
   title?: string;
@@ -48,6 +49,45 @@ export async function extractPDFText(filePath: string): Promise<{ text: string; 
     };
   } catch {
     return { text: '', pageCount: 0 };
+  }
+}
+
+export function extractTextFromFile(
+  filePath: string,
+  mimeType?: string | null,
+  originalName?: string | null
+): { text: string; metadata: Record<string, any> } {
+  try {
+    const ext = path.extname(originalName || filePath).toLowerCase();
+    const isTextLikeMime = typeof mimeType === 'string' && (
+      mimeType.startsWith('text/') ||
+      mimeType === 'application/json' ||
+      mimeType === 'application/xml'
+    );
+    const textLikeExtensions = new Set([
+      '.txt', '.md', '.markdown', '.csv', '.json', '.html', '.htm', '.xml', '.js', '.ts', '.tsx', '.jsx', '.css'
+    ]);
+
+    if (!isTextLikeMime && !textLikeExtensions.has(ext)) {
+      return { text: '', metadata: {} };
+    }
+
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const normalized = raw
+      .replace(/\r\n/g, '\n')
+      .replace(/\t/g, '  ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+    return {
+      text: normalized.substring(0, 12000),
+      metadata: {
+        extracted_from: ext || mimeType || 'text',
+        extracted_chars: normalized.length
+      }
+    };
+  } catch {
+    return { text: '', metadata: {} };
   }
 }
 
